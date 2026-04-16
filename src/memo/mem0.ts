@@ -1,9 +1,20 @@
 import { OpenRouter } from "@openrouter/sdk";
 import { QdrantClient } from "@qdrant/js-client-rest";
 import dotenv from "dotenv";
+import neo4j from "neo4j-driver";
 
 dotenv.config();
 
+const neopassword="5g7HZpazMaZFzb1gl0YeffWz8EwFRR6-oZs4sLK-ntc"
+const neouser = "516c7536"
+const neouri="neo4j+s://516c7536.databases.neo4j.io"
+const driver = neo4j.driver(
+ neouri,
+  neo4j.auth.basic(
+    neouser,
+    neopassword
+  )
+);
 /* ----------------------------- CONFIG ----------------------------- */
 
 const openrouter = new OpenRouter({
@@ -86,6 +97,67 @@ async function searchMemory(userId: string, query: string) {
   return results.map((r) => r.payload?.text as string);
 }
 
+/* --------------------------- SAVE GRAPH MEMORY --------------------------- */
+async function extractTriples(userId: string, text: string) {
+  const completion = await openrouter.chat.send({
+    chatRequest: {
+      model: "nvidia/nemotron-3-super-120b-a12b:free",
+      messages: [
+        {
+          role: "system",
+          content: `
+Extract knowledge graph triples from the text.
+
+Return ONLY valid JSON array:
+[
+  {
+    "subject": "...",
+    "predicate": "...",
+    "object": "..."
+  }
+]
+
+IMPORTANT RULES:
+- If the speaker refers to themself using "I", "me", "my", "mine",
+  replace the subject with "${userId}"
+- Use concise predicates in UPPER_SNAKE_CASE
+- Extract only factual relationships
+- No explanations
+`,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+    },
+  });
+
+  return JSON.parse(
+    completion.choices?.[0]?.message?.content ?? "[]"
+  );
+}
+
+async function saveKnowledgeGraph(triples: any[]) {
+  const session = driver.session();
+
+  try {
+    for (const triple of triples) {
+      const { subject, predicate, object } = triple;
+
+      await session.run(
+        `
+        MERGE (s:Entity {name: $subject})
+        MERGE (o:Entity {name: $object})
+        MERGE (s)-[r:${predicate}]->(o)
+        `,
+        { subject, object }
+      );
+    }
+  } finally {
+    await session.close();
+  }
+}
 /* --------------------------- SAVE MEMORY --------------------------- */
 
 async function saveMemory(userId: string, text: string) {
@@ -116,7 +188,7 @@ async function chat(userId: string, message: string) {
 
   const completion = await openrouter.chat.send({
     chatRequest: {
-      model: "google/gemma-4-31b-it:free",
+      model: "nvidia/nemotron-3-super-120b-a12b:free",
       messages: [
         {
           role: "system",
@@ -135,18 +207,24 @@ async function chat(userId: string, message: string) {
   await saveMemory(userId, `User: ${message}`);
   await saveMemory(userId, `Assistant: ${reply}`);
 
+ const triples = await extractTriples(userId,message);
+
+await saveKnowledgeGraph(triples);
   return reply;
 }
 
 /* ----------------------------- RUN ----------------------------- */
 
-(async () => {
+ (async () => {
   await ensureCollection();
 
   const response = await chat(
     "user-123",
-    "what is My favorite programming language ?"
+    " My favorite programming language is typescript,and i am a fullstack developer in js and ts i am from maharashtra and i am 21 years old i love coding currently learning gen ai and ml"
   );
 
   console.log(response);
 })();
+// (async () => {
+//   await saveGraphMemory("user-123", "hello");
+// })();
