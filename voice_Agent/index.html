@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Voice Agent</title>
+</head>
+<body>
+  <button onclick="start()">🎤 Talk</button>
+  <p id="output"></p>
+
+<script>
+const output = document.getElementById("output");
+
+/**
+ * Trigger this function with any string.
+ * Example: start("Hello, how are you?");
+ */
+async function start(textInput) {
+  // If no text is passed, we can fallback to a default or UI value
+  const text = "create a todo app";
+  
+  output.innerText = "Processing: " + text;
+
+  try {
+    // 📡 1. Send text to your backend
+    const res = await fetch("http://localhost:3000/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ text })
+    });
+
+    const data = await res.json();
+
+    // 📝 2. Update the UI
+    output.innerText = "You: " + text + "\nBot: " + data.reply;
+
+    // 🔊 3. Perform TTS (Text-to-Speech)
+    const speech = new SpeechSynthesisUtterance(data.reply);
+    
+    // Optional: Adjust pitch or rate for a better 'agent' feel
+    speech.pitch = 1; 
+    speech.rate = 1;
+    
+    window.speechSynthesis.speak(speech);
+
+  } catch (error) {
+    console.error("Backend error:", error);
+    output.innerText = "Error: Could not reach the backend.";
+  }
+}
+
+// Example: Triggering it via the button in your HTML
+// <button onclick="start()">🎤 Talk</button>
+
+</script>
+
+</body>
+</html>
